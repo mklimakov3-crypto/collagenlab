@@ -376,6 +376,11 @@
                 <div class="input-group" id="email-group" style="display:none;">
                     <label data-i18n="auth_email">Почта</label>
                     <input type="email" id="email" autocomplete="email" placeholder="name@example.com">
+                    <button type="button" class="btn-main" id="send-code-btn" style="padding:12px; font-size:15px;" data-i18n="auth_send_code">Отправить код</button>
+                </div>
+                <div class="input-group" id="code-group" style="display:none;">
+                    <label data-i18n="auth_code">Код из письма</label>
+                    <input type="text" id="auth-code" inputmode="numeric" autocomplete="one-time-code" maxlength="6" pattern="[0-9]{6}">
                 </div>
                 <div class="input-group">
                     <label id="label-login" data-i18n="auth_login_or_email">Логин или почта</label>
@@ -1343,9 +1348,13 @@
                 nav_collagen: "Коллаген", tab_col_about: "Всё о коллагене", tab_col_research: "Исследования", tab_remind: "💊 Напоминания", rem_today_title: "💊 Приём на сегодня",
                 chip_mylabs: "Мои анализы", chip_eat: "Что съесть сегодня?",
                 auth_email: "Почта", auth_login_or_email: "Логин или почта", auth_password2: "Повторите пароль", auth_have_acc: "Уже есть аккаунт?",
+                auth_code: "Код из письма", auth_send_code: "Отправить код", auth_code_sent: "Если адрес можно зарегистрировать, код отправлен. Проверьте входящие и папку «Спам».",
                 auth_err_fill: "Введите логин (или почту) и пароль.", auth_err_bad: "Неверный логин или пароль.",
                 auth_err_email: "Введите корректный адрес почты.", auth_err_login: "Логин: от 3 до 32 символов, без пробелов и знака @.",
-                auth_err_pass: "Пароль должен быть не короче 6 символов.", auth_err_match: "Пароли не совпадают.",
+                auth_err_pass: "Пароль должен содержать от 8 до 128 символов.", auth_err_match: "Пароли не совпадают.",
+                auth_err_code: "Введите шестизначный код из письма.", auth_err_api: "Сервис авторизации недоступен. Попробуйте позже.",
+                auth_err_code_wait: "Подождите минуту перед повторной отправкой кода.", auth_err_code_invalid: "Код неверный или устарел. Запросите новый код.",
+                auth_err_account_taken: "Такой логин или почта уже зарегистрированы.",
                 auth_err_login_taken: "Такой логин уже занят.", auth_err_email_taken: "Эта почта уже зарегистрирована.",
                 side_left: "Слева", side_right: "Справа",
                 beighton_hint: "Отметьте выполняемые пробы: 4 пробы × 2 стороны (левая и правая) + наклон вперёд = максимум 9 баллов.",
@@ -1366,9 +1375,13 @@
                 nav_collagen: "Collagen", tab_col_about: "About collagen", tab_col_research: "Research", tab_remind: "💊 Reminders", rem_today_title: "💊 Today's supplements",
                 chip_mylabs: "My tests", chip_eat: "What to eat today?",
                 auth_email: "Email", auth_login_or_email: "Login or email", auth_password2: "Repeat password", auth_have_acc: "Already have an account?",
+                auth_code: "Email code", auth_send_code: "Send code", auth_code_sent: "If this address can be registered, a code has been sent. Check your inbox and spam folder.",
                 auth_err_fill: "Enter your login (or email) and password.", auth_err_bad: "Wrong login or password.",
                 auth_err_email: "Enter a valid email address.", auth_err_login: "Login: 3–32 characters, no spaces or @ sign.",
-                auth_err_pass: "Password must be at least 6 characters.", auth_err_match: "Passwords do not match.",
+                auth_err_pass: "Password must be 8–128 characters.", auth_err_match: "Passwords do not match.",
+                auth_err_code: "Enter the six-digit code from the email.", auth_err_api: "Authentication service is unavailable. Try again later.",
+                auth_err_code_wait: "Wait a minute before requesting another code.", auth_err_code_invalid: "The code is incorrect or expired. Request a new one.",
+                auth_err_account_taken: "That username or email is already registered.",
                 auth_err_login_taken: "This login is already taken.", auth_err_email_taken: "This email is already registered.",
                 side_left: "Left", side_right: "Right",
                 beighton_hint: "Tick the maneuvers you can do: 4 maneuvers × 2 sides (left and right) + forward bend = maximum 9 points.",
@@ -1657,13 +1670,14 @@
 
         // ---------- ИНИЦИАЛИЗАЦИЯ ----------
         window.addEventListener('load', () => {
-            const savedUser = appStorage.getItem('cl_currentUser');
             const savedLang = appStorage.getItem('cl_lang') || 'ru';
             
             document.getElementById('lang-select').value = savedLang;
             applyLanguage(savedLang);
-            
-            if (savedUser) loginSuccess(savedUser); else logout();
+            setAuthMode(true);
+            document.getElementById('auth-screen').style.display = 'flex';
+            document.getElementById('app-screen').style.display = 'none';
+            restoreAuthSession();
             renderStorageNotice();
             renderDictionary();
             renderVitamins();
@@ -1714,6 +1728,7 @@
         // Необязательно: адрес собственного сервера с ИИ (POST {messages, profile} → {reply}).
         // Пока пусто — ассистент работает полностью локально, без серверов.
         const AI_ENDPOINT = '';
+        const AUTH_API_BASE = 'https://api.collagen-lab.ru';
         const aiCtx = { labs: [], topic: null, last: null, recipe: null };
 
         function toNum(v) { return parseFloat(String(v).replace(',', '.')); }
@@ -2678,18 +2693,67 @@
         // ---------- АВТОРИЗАЦИЯ ----------
         let currentUser = null;
         let isLoginMode = true;
+        let registrationCodeEmail = null;
+
+        async function authRequest(path, body = null) {
+            const response = await fetch(AUTH_API_BASE + path, {
+                method: body === null ? 'GET' : 'POST',
+                credentials: 'include',
+                headers: body === null ? {} : { 'Content-Type': 'application/json' },
+                body: body === null ? undefined : JSON.stringify(body)
+            });
+            let data;
+            try {
+                data = await response.json();
+            } catch {
+                throw new Error(tx('auth_err_api'));
+            }
+            if (!response.ok) {
+                const error = new Error(data.error || tx('auth_err_api'));
+                error.status = response.status;
+                throw error;
+            }
+            return data;
+        }
+
+        function showAuthMessage(message, isError = true) {
+            const el = document.getElementById('auth-error');
+            el.style.color = isError ? 'var(--danger)' : 'var(--primary)';
+            el.innerText = message;
+            if (message && isError) {
+                el.classList.remove('shake');
+                void el.offsetWidth;
+                el.classList.add('shake');
+            }
+        }
+
+        function authFailureText(error) {
+            if (!Number.isInteger(error.status)) return tx('auth_err_api');
+            if (error.status === 401) return tx('auth_err_bad');
+            if (error.status === 409) return tx('auth_err_account_taken');
+            if (error.status === 429) return tx('auth_err_code_wait');
+            if (error.status === 400 && /код/i.test(error.message || '')) return tx('auth_err_code_invalid');
+            if (error.status === 403 || error.status >= 500) return tx('auth_err_api');
+            return error.message || tx('auth_err_api');
+        }
 
         function setAuthMode(login) {
             isLoginMode = login;
+            if (login) {
+                registrationCodeEmail = null;
+                document.getElementById('auth-code').value = '';
+            }
             document.getElementById('auth-subtitle').innerText = login ? tx('auth_subtitle') : tx('auth_reg_link');
             document.getElementById('auth-submit-btn').innerText = login ? tx('btn_login') : tx('auth_reg_link');
             const lbl = document.getElementById('label-login');
             lbl.setAttribute('data-i18n', login ? 'auth_login_or_email' : 'auth_login');
             lbl.innerText = tx(login ? 'auth_login_or_email' : 'auth_login');
             document.getElementById('email-group').style.display = login ? 'none' : 'block';
+            document.getElementById('code-group').style.display = !login && registrationCodeEmail ? 'block' : 'none';
+            document.getElementById('send-code-btn').style.display = login ? 'none' : 'block';
             document.getElementById('password2-group').style.display = login ? 'none' : 'block';
             document.getElementById('password').setAttribute('autocomplete', login ? 'current-password' : 'new-password');
-            document.getElementById('auth-error').innerText = '';
+            showAuthMessage('');
             document.getElementById('auth-switch-text').innerHTML = login
                 ? `<span data-i18n="auth_no_acc">${tx('auth_no_acc')}</span> <span style="color:var(--primary); font-weight:700;" onclick="toggleAuthMode()" data-i18n="auth_reg_link">${tx('auth_reg_link')}</span>`
                 : `<span data-i18n="auth_have_acc">${tx('auth_have_acc')}</span> <span style="color:var(--primary); font-weight:700;" onclick="toggleAuthMode()" data-i18n="btn_login">${tx('btn_login')}</span>`;
@@ -2697,91 +2761,106 @@
 
         function toggleAuthMode() { setAuthMode(!isLoginMode); }
 
-        // --- хранение паролей: соль + SHA-256 (вместо открытого текста) ---
-        function fallbackHash(str) {
-            let h1 = 0x811c9dc5, h2 = 0xdeadbeef;
-            for (let i = 0; i < str.length; i++) {
-                const c = str.charCodeAt(i);
-                h1 ^= c; h1 = Math.imul(h1, 16777619);
-                h2 = Math.imul(h2 ^ c, 2246822519); h2 ^= h2 >>> 13;
+        async function requestRegistrationCode() {
+            const email = document.getElementById('email').value.trim().toLowerCase();
+            const button = document.getElementById('send-code-btn');
+            if (!/^[^\s@]+@[^\s@]+\.[^\s@]{2,}$/.test(email)) {
+                showAuthMessage(tx('auth_err_email'));
+                return;
             }
-            return (h1 >>> 0).toString(16).padStart(8, '0') + (h2 >>> 0).toString(16).padStart(8, '0');
-        }
-
-        async function hashPassword(pass, salt, method) {
-            const text = salt + ':' + pass;
-            if (method === 's') {
-                if (!(window.crypto && crypto.subtle && typeof TextEncoder !== 'undefined')) throw new Error('этот браузер не поддерживает проверку пароля аккаунта, созданного в другом браузере');
-                const buf = await crypto.subtle.digest('SHA-256', new TextEncoder().encode(text));
-                return 's:' + [...new Uint8Array(buf)].map(b => b.toString(16).padStart(2, '0')).join('');
+            if (button.disabled) return;
+            button.disabled = true;
+            try {
+                await authRequest('/api/auth/register/request-code', { email });
+                registrationCodeEmail = email;
+                document.getElementById('code-group').style.display = 'block';
+                document.getElementById('auth-code').focus();
+                showAuthMessage(tx('auth_code_sent'), false);
+            } catch (error) {
+                showAuthMessage(authFailureText(error));
+            } finally {
+                button.disabled = false;
             }
-            return 'f:' + fallbackHash(text);
         }
 
-        async function makeUserRecord(email, pass) {
-            const arr = new Uint8Array(12);
-            (window.crypto && crypto.getRandomValues) ? crypto.getRandomValues(arr) : arr.forEach((_, i) => arr[i] = Math.floor(Math.random() * 256));
-            const salt = [...arr].map(b => b.toString(16).padStart(2, '0')).join('');
-            const method = (window.crypto && crypto.subtle && typeof TextEncoder !== 'undefined') ? 's' : 'f';
-            return { email, salt, hash: await hashPassword(pass, salt, method) };
-        }
-
-        async function verifyPassword(rec, pass) {
-            const method = rec.hash.startsWith('s:') ? 's' : 'f';
-            return (await hashPassword(pass, rec.salt, method)) === rec.hash;
-        }
+        document.getElementById('send-code-btn').addEventListener('click', requestRegistrationCode);
+        document.getElementById('email').addEventListener('input', () => {
+            const email = document.getElementById('email').value.trim().toLowerCase();
+            if (registrationCodeEmail && email !== registrationCodeEmail) {
+                registrationCodeEmail = null;
+                document.getElementById('code-group').style.display = 'none';
+                document.getElementById('auth-code').value = '';
+                showAuthMessage('');
+            }
+        });
 
         document.getElementById('auth-form').addEventListener('submit', async (e) => {
             e.preventDefault();
-            const errEl = document.getElementById('auth-error');
             const btn = document.getElementById('auth-submit-btn');
-            const err = msg => {
-                errEl.innerText = msg;
-                if (msg) { errEl.classList.remove('shake'); void errEl.offsetWidth; errEl.classList.add('shake'); try { errEl.scrollIntoView({ block: 'center', behavior: 'smooth' }); } catch (x) {} }
-                return false;
-            };
-            err('');
+            showAuthMessage('');
             if (btn.disabled) return;
             btn.disabled = true;
             try {
-                const idRaw = document.getElementById('username').value.trim().toLowerCase();
-                const pass = document.getElementById('password').value;
-                const users = JSON.parse(appStorage.getItem('cl_users') || '{}') || {};
-                const saveUsers = () => appStorage.setItem('cl_users', JSON.stringify(users));
-
                 if (isLoginMode) {
-                    if (!idRaw || !pass) return err(tx('auth_err_fill'));
-                    const login = (users[idRaw] !== undefined) ? idRaw
-                        : Object.keys(users).find(k => users[k] && typeof users[k] === 'object' && users[k].email && users[k].email === idRaw);
-                    if (!login) return err(tx('auth_err_bad'));
-                    const rec = users[login];
-                    let ok;
-                    if (typeof rec === 'string') { // старый формат (пароль в открытом виде) — проверяем и переводим на хэш
-                        ok = rec === pass;
-                        if (ok) { users[login] = await makeUserRecord('', pass); saveUsers(); }
-                    } else ok = await verifyPassword(rec, pass);
-                    if (!ok) return err(tx('auth_err_bad'));
-                    loginSuccess(login);
+                    const identifier = document.getElementById('username').value.trim();
+                    const password = document.getElementById('password').value;
+                    if (!identifier || !password) {
+                        showAuthMessage(tx('auth_err_fill'));
+                        return;
+                    }
+                    const result = await authRequest('/api/auth/login', { identifier, password });
+                    loginSuccess(result.user.username);
                 } else {
                     const email = document.getElementById('email').value.trim().toLowerCase();
+                    const username = document.getElementById('username').value.trim().toLowerCase();
+                    const password = document.getElementById('password').value;
                     const pass2 = document.getElementById('password2').value;
-                    if (!/^[^\s@]+@[^\s@]+\.[^\s@]{2,}$/.test(email)) return err(tx('auth_err_email'));
-                    if (!/^[^\s@]{3,32}$/.test(idRaw)) return err(tx('auth_err_login'));
-                    if (pass.length < 6) return err(tx('auth_err_pass'));
-                    if (pass !== pass2) return err(tx('auth_err_match'));
-                    if (users[idRaw] !== undefined) return err(tx('auth_err_login_taken'));
-                    if (Object.values(users).some(u => u && typeof u === 'object' && u.email === email)) return err(tx('auth_err_email_taken'));
-                    users[idRaw] = await makeUserRecord(email, pass);
-                    saveUsers();
-                    loginSuccess(idRaw);
+                    const code = document.getElementById('auth-code').value.trim();
+                    if (!/^[^\s@]+@[^\s@]+\.[^\s@]{2,}$/.test(email)) {
+                        showAuthMessage(tx('auth_err_email'));
+                        return;
+                    }
+                    if (!/^[a-zA-Z0-9._-]{3,32}$/.test(username)) {
+                        showAuthMessage(tx('auth_err_login'));
+                        return;
+                    }
+                    if (password.length < 8 || password.length > 128) {
+                        showAuthMessage(tx('auth_err_pass'));
+                        return;
+                    }
+                    if (password !== pass2) {
+                        showAuthMessage(tx('auth_err_match'));
+                        return;
+                    }
+                    if (registrationCodeEmail !== email) {
+                        showAuthMessage(tx('auth_err_code'));
+                        return;
+                    }
+                    if (!/^\d{6}$/.test(code)) {
+                        showAuthMessage(tx('auth_err_code'));
+                        return;
+                    }
+                    const result = await authRequest('/api/auth/register/verify-code', { email, username, password, code });
+                    loginSuccess(result.user.username);
                 }
-            } catch (ex) {
-                console.error(ex);
-                err('Не удалось выполнить действие: ' + (ex && ex.message ? ex.message : 'неизвестная ошибка') + '. Обновите страницу и попробуйте ещё раз.');
+            } catch (error) {
+                showAuthMessage(authFailureText(error));
             } finally {
                 btn.disabled = false;
             }
         });
+
+        async function restoreAuthSession() {
+            try {
+                const result = await authRequest('/api/auth/session');
+                appStorage.removeItem('cl_currentUser');
+                loginSuccess(result.user.username);
+            } catch (error) {
+                appStorage.removeItem('cl_currentUser');
+                currentUser = null;
+                if (error.status !== 401) showAuthMessage(authFailureText(error));
+            }
+        }
 
         function loginSuccess(username) {
             appStorage.setItem('cl_currentUser', username);
@@ -2804,7 +2883,13 @@
             });
         }
 
-        function logout() {
+        async function logout() {
+            try {
+                await authRequest('/api/auth/logout', {});
+            } catch (error) {
+                alert(authFailureText(error));
+                return;
+            }
             appStorage.removeItem('cl_currentUser');
             currentUser = null;
             document.getElementById('app-screen').style.display = 'none';
