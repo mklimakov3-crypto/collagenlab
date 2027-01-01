@@ -1731,6 +1731,15 @@
         const AUTH_API_BASE = 'https://api.collagen-lab.ru';
         const aiCtx = { labs: [], topic: null, last: null, recipe: null };
 
+        function resetAssistantContext() {
+            chatHistory.length = 0;
+            Object.assign(aiCtx, { labs: [], topic: null, last: null, recipe: null });
+            const input = document.getElementById('chat-input');
+            if (input) input.value = '';
+            const messages = document.getElementById('chat-messages');
+            if (messages) messages.innerHTML = `<div class="message ai">${sanitizeAIHtml(tx('ai_greeting'))}</div>`;
+        }
+
         function toNum(v) { return parseFloat(String(v).replace(',', '.')); }
         function fmtNum(n) { return String(Math.round(n * 100) / 100).replace('.', ','); }
 
@@ -1987,13 +1996,13 @@
 
         // ---------- тематические ответы ----------
         const aiTopics = [
-            { keys: ['элерс', 'данлос', 'эдс', 'heds', 'гипермобильн', 'спектр гипермоб', 'дисплази', 'дст'],
+            { title: 'Гипермобильность и ЭДС', keys: ['элерс', 'данлос', 'эдс', 'heds', 'гипермобильн', 'спектр гипермоб', 'дисплази', 'дст'],
               text: '**Гипермобильность суставов** — повышенный объём движений; она встречается и у здоровых людей, особенно в детстве. Если к ней добавляются боли, частые вывихи и растяжения, растяжимая кожа, усталость, врач (ревматолог, генетик) оценивает возможный гипермобильный тип синдрома Элерса — Данлоса или спектр гипермобильности по критериям 2017 года. Шкала Бейтона — лишь один из компонентов.\n«ДСТ» — термин, принятый в России; в международной практике ставят конкретные диагнозы (ЭДС, синдром Марфана и др.).\nПриложение даёт только скрининг и справку, диагноз ставит врач. Тесты — в разделе «Оценка».',
               chips: ['Шкала Бейтона', '5PQ'] },
-            { keys: ['сочета', 'вместе', 'совместим', 'усвоен', 'усваива', 'взаимодейств', 'конкурир'],
+            { title: 'Совместимость и сочетания', keys: ['сочета', 'вместе', 'совместим', 'усвоен', 'усваива', 'взаимодейств', 'конкурир'],
               text: '**Что с чем сочетать:**\n• Витамин C + железо — C улучшает усвоение железа.\n• Витамин D + кальций + магний + витамин K — работают в связке.\n• Цинк и медь — избыток цинка снижает усвоение меди.\n• Кальций и железо конкурируют, лучше разносить по времени.\n• Витамины A, D, E, K жирорастворимы — усваиваются лучше с жирами.\nЭто общие принципы, а не схемы приёма — их подбирает врач.',
               chips: ['Витамин C', 'Цинк'] },
-            { keys: ['дозировк', 'сколько принимать', 'как принимать', 'сколько пить мг', 'схема приема'],
+            { title: 'Дозировки добавок', keys: ['дозировк', 'сколько принимать', 'как принимать', 'сколько пить мг', 'схема приема'],
               text: 'Дозировки и схемы приёма витаминов, минералов и добавок подбирает врач по анализам и состоянию — в приложении таких рекомендаций нет. Я могу показать референсы, источники в продуктах и ваши сохранённые анализы.',
               chips: ['Мои анализы', 'Нормы витамина D'] }
         ];
@@ -2008,11 +2017,11 @@
         }
 
         const aiKB = [
-            { title: 'Сон', keys: ['сон', 'сна', 'сну', 'сном', 'спать', 'спишь', 'бессонниц', 'недосып', 'высыпа', 'засыпа', 'просыпа'],
+            { title: 'Сон', keys: ['сон', 'сна', 'сну', 'сном', 'спать', 'спишь', 'сплю', 'не сплю', 'плохо сплю', 'трудно уснуть', 'бессонниц', 'недосып', 'высыпа', 'засыпа', 'просыпа'],
               text: '**Сон:** взрослым обычно нужно 7–9 часов. Что помогает: одно и то же время отбоя и подъёма, тёмная прохладная комната, меньше ярких экранов за час до сна, кофеин — не позже первой половины дня, ужин за 2–3 часа до сна. Во сне идёт восстановление тканей, в том числе соединительной.\nЕсли бессонница держится больше месяца, есть храп с остановками дыхания или сильная дневная сонливость — обратитесь к врачу.',
               more: 'Если не удаётся уснуть: вечерняя прогулка, тёплый душ, меньше алкоголя (он сбивает структуру сна), ужин с магний-содержащими продуктами (орехи, гречка). Добавки с магнием или мелатонином — только по согласованию с врачом.',
               chips: ['Стресс', 'Кофе и чай', 'Усталость'] },
-            { title: 'Стресс', keys: ['стресс', 'тревог', 'нерв', 'успоко', 'паник', 'выгоран', 'раздражит'],
+            { title: 'Стресс', keys: ['стресс', 'тревог', 'тревожно', 'нерв', 'нервнича', 'волну', 'успоко', 'паник', 'выгоран', 'раздражит'],
               text: '**Стресс и тревога:** помогают регулярная активность (хотя бы 20–30 минут ходьбы), дыхание 4–7–8 или «квадратное» дыхание, режим сна, меньше кофеина, общение и перерывы в течение дня. Хронический стресс влияет на сон, аппетит и воспаление.\nЕсли тревога, паника или подавленность мешают жить больше двух недель — обратитесь к психологу, психотерапевту или врачу.',
               chips: ['Сон', 'Спорт', 'Настроение'] },
             { title: 'Спорт', keys: ['спорт', 'трениров', 'упражнен', 'фитнес', 'кардио', 'растяжк', 'бегат', 'йога', 'йоги', 'пилатес', 'нагрузк'],
@@ -2084,27 +2093,37 @@
               chips: ['Усталость', 'Селен'] }
         ];
 
-        function topicMatch(q) {
-            const tokens = q.split(' ').filter(Boolean), out = [];
-            aiKB.forEach(t => {
-                let sc = 0;
-                t.keys.forEach(k => {
-                    if (k.includes(' ')) { if (q.includes(k)) sc += 2; return; }
-                    const hit = tokens.some(w => k.length <= 3 ? w === k : (w.startsWith(k) || (k.length >= 7 && w.length >= k.length - 1 && lev(w.slice(0, k.length), k) <= 1)));
-                    if (hit) sc += k.length >= 5 ? 2 : 1;
+        function keywordScore(q, keys) {
+            const tokens = [...new Set(q.split(' ').filter(Boolean))];
+            return keys.reduce((score, key) => {
+                if (key.includes(' ')) return score + (q.includes(key) ? 3 : 0);
+                const hit = tokens.some(word => {
+                    if (key.length <= 3) return word === key;
+                    if (word.startsWith(key)) return true;
+                    return word.length >= key.length - 1 && word.length <= key.length + 2
+                        && lev(word.slice(0, key.length), key) <= 1;
                 });
-                if (sc) out.push({ t, sc });
-            });
-            return out.sort((a, b) => b.sc - a.sc);
+                return score + (hit ? 2 : 0);
+            }, 0);
+        }
+
+        function topicMatch(q) {
+            return aiKB.map(t => ({ t, sc: keywordScore(q, t.keys) }))
+                .filter(({ sc }) => sc >= 2)
+                .sort((a, b) => b.sc - a.sc);
         }
 
         function topicReply(scores) {
             const top = scores[0], t = top.t;
+            const ambiguous = scores.filter(s => s.sc >= 2 && top.sc - s.sc <= 1).slice(0, 3);
+            if (ambiguous.length > 1) {
+                aiCtx.topic = null;
+                aiCtx.last = 'clarification';
+                return makeReply('Похоже, вопрос затрагивает несколько тем. Что именно вас интересует?', ambiguous.map(s => s.t.title));
+            }
             aiCtx.topic = t; aiCtx.last = 'topic';
             const text = typeof t.text === 'function' ? t.text(aiProfileInfo()) : t.text;
             const chips = [...(t.chips || [])];
-            const second = scores.find(s => s.t !== t && s.sc >= top.sc && s.sc >= 2);
-            if (second) chips.unshift(second.t.title);
             if (t.more) chips.push('Подробнее');
             return makeReply(text, [...new Set(chips)].slice(0, 4));
         }
@@ -2260,8 +2279,21 @@
             if (has('5pq', 'опросник'))
                 return makeReply('**5PQ** — короткий опросник из 5 вопросов (ладони на пол, большой палец к предплечью, шпагат или необычные позы в детстве, вывихи плеча или коленной чашечки, «двусуставность»). Положительный скрининг — 2 и более ответов «Да». Раздел «Оценка» → вкладка 5PQ. Это не диагноз.', ['Шкала Бейтона']);
 
-            const topic = aiTopics.find(t => t.keys.some(k => k.length <= 4 ? new RegExp('(^|[^a-zа-я])' + k + '([^a-zа-я]|$)').test(q) : q.includes(k)));
-            if (topic && !(has('витамин') && topic.keys.includes('вместе') && false)) return makeReply(topic.text, topic.chips);
+            const topicScores = aiTopics.map(t => ({ t, sc: keywordScore(q, t.keys) }))
+                .filter(({ sc }) => sc >= 2)
+                .sort((a, b) => b.sc - a.sc);
+            if (topicScores.length) {
+                const top = topicScores[0];
+                const ambiguous = topicScores.filter(s => top.sc - s.sc <= 1).slice(0, 3);
+                if (ambiguous.length > 1) {
+                    aiCtx.topic = null;
+                    aiCtx.last = 'clarification';
+                    return makeReply('Уточните, пожалуйста, что именно вас интересует:', ambiguous.map(s => s.t.title));
+                }
+                aiCtx.topic = top.t;
+                aiCtx.last = 'topic';
+                return makeReply(top.t.text, top.t.chips);
+            }
 
             if (has('коллаген') && has('добавк', 'пептид', 'порошок', 'капсул'))
                 return makeReply('Данные о пользе коллагеновых добавок неоднозначны: результаты исследований зависят от продукта, дозы и целей. Пищевые источники — желатин, холодец, костный бульон. Приём добавок лучше обсудить с врачом; вести их учёт можно в «База» → «Прием добавки».', ['Исследования о коллагене', 'Рецепты']);
@@ -2865,6 +2897,7 @@
         function loginSuccess(username) {
             appStorage.setItem('cl_currentUser', username);
             currentUser = username;
+            resetAssistantContext();
             document.getElementById('auth-screen').style.display = 'none';
             document.getElementById('app-screen').style.display = 'block';
 
@@ -2892,6 +2925,7 @@
             }
             appStorage.removeItem('cl_currentUser');
             currentUser = null;
+            resetAssistantContext();
             document.getElementById('app-screen').style.display = 'none';
             document.getElementById('auth-screen').style.display = 'flex';
             document.getElementById('auth-form').reset();
